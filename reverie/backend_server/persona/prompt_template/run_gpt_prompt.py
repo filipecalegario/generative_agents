@@ -9,12 +9,75 @@ import re
 import datetime
 import sys
 import ast
+from typing import List, Optional
 
 sys.path.append('../../')
 
 from global_methods import *
 from persona.prompt_template.gpt_structure import *
 from persona.prompt_template.print_prompt import *
+from pydantic import BaseModel, Field
+
+
+##############################################################################
+# PYDANTIC MODELS FOR STRUCTURED OUTPUTS
+##############################################################################
+
+class WakeUpHourResponse(BaseModel):
+    """Response model for wake up hour."""
+    hour: int = Field(description="The hour when the persona wakes up (0-23)")
+
+
+class DailyPlanResponse(BaseModel):
+    """Response model for daily plan activities."""
+    activities: List[str] = Field(description="List of planned activities for the day")
+
+
+class HourlyScheduleResponse(BaseModel):
+    """Response model for hourly schedule breakdown."""
+    schedule_items: List[str] = Field(description="List of hourly activities")
+
+
+class EventTripleResponse(BaseModel):
+    """Response model for event triple (subject, predicate, object)."""
+    subject: str = Field(description="The subject of the event")
+    predicate: str = Field(description="The action or predicate")
+    object_: str = Field(alias="object", description="The object of the event")
+
+
+class LocationResponse(BaseModel):
+    """Response model for location choices."""
+    location: str = Field(description="The chosen location")
+
+
+class KeywordsResponse(BaseModel):
+    """Response model for extracted keywords."""
+    keywords: List[str] = Field(description="List of extracted keywords")
+
+
+class PoignancyResponse(BaseModel):
+    """Response model for poignancy rating."""
+    rating: int = Field(description="Poignancy rating from 1-10")
+
+
+class ConversationResponse(BaseModel):
+    """Response model for conversation content."""
+    conversation: str = Field(description="The conversation or dialogue")
+
+
+class SummaryResponse(BaseModel):
+    """Response model for summary text."""
+    summary: str = Field(description="The summary text")
+
+
+class DecisionResponse(BaseModel):
+    """Response model for yes/no decisions."""
+    decision: str = Field(description="The decision: 'yes' or 'no'")
+
+
+##############################################################################
+# HELPER FUNCTIONS
+##############################################################################
 
 def get_random_alphanumeric(i=6, j=6): 
   """
@@ -36,68 +99,87 @@ def get_random_alphanumeric(i=6, j=6):
 # CHAPTER 1: Run GPT Prompt
 ##############################################################################
 
-def run_gpt_prompt_wake_up_hour(persona, test_input=None, verbose=False): 
+def run_gpt_prompt_wake_up_hour(persona, test_input=None, verbose=False, use_structured_output=True):
   """
-  Given the persona, returns an integer that indicates the hour when the 
-  persona wakes up.  
+  Given the persona, returns an integer that indicates the hour when the
+  persona wakes up.
 
-  INPUT: 
-    persona: The Persona class instance 
-  OUTPUT: 
+  INPUT:
+    persona: The Persona class instance
+    use_structured_output: If True, use structured output with Pydantic models
+  OUTPUT:
     integer for the wake up hour.
   """
-  def create_prompt_input(persona, test_input=None): 
+  def create_prompt_input(persona, test_input=None):
     if test_input: return test_input
     prompt_input = [persona.scratch.get_str_iss(),
                     persona.scratch.get_str_lifestyle(),
                     persona.scratch.get_str_firstname()]
     return prompt_input
 
-  def __func_clean_up(gpt_response, prompt=""):
-    cr = int(gpt_response.strip().lower().split("am")[0])
-    return cr
-  
-  def __func_validate(gpt_response, prompt=""): 
-    try: __func_clean_up(gpt_response, prompt="")
-    except: return False
-    return True
-
-  def get_fail_safe(): 
+  def get_fail_safe():
     fs = 8
     return fs
 
-  gpt_param = {"engine": "gpt-4.1-mini", "max_tokens": 5, 
+  gpt_param = {"engine": "gpt-4.1-mini", "max_tokens": 50,
              "temperature": 0.8, "top_p": 1, "stream": False,
-             "frequency_penalty": 0, "presence_penalty": 0, "stop": ["\n"]}
+             "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
   prompt_template = "persona/prompt_template/v2/wake_up_hour_v1.txt"
   prompt_input = create_prompt_input(persona, test_input)
   prompt = generate_prompt(prompt_input, prompt_template)
   fail_safe = get_fail_safe()
 
-  output = safe_generate_response(prompt, gpt_param, 5, fail_safe,
-                                   __func_validate, __func_clean_up)
-  
-  if debug or verbose: 
-    print_run_prompts(prompt_template, persona, gpt_param, 
+  if use_structured_output:
+    # Use structured output for better reliability
+    structured_prompt = prompt + "\n\nProvide the wake up hour as an integer (0-23)."
+    fail_safe_model = WakeUpHourResponse(hour=fail_safe)
+
+    result = safe_structured_output(
+      structured_prompt,
+      WakeUpHourResponse,
+      gpt_param,
+      repeat=3,
+      fail_safe_response=fail_safe_model,
+      verbose=verbose
+    )
+    output = result.hour if result else fail_safe
+  else:
+    # Fallback to original implementation
+    def __func_clean_up(gpt_response, prompt=""):
+      cr = int(gpt_response.strip().lower().split("am")[0])
+      return cr
+
+    def __func_validate(gpt_response, prompt=""):
+      try: __func_clean_up(gpt_response, prompt="")
+      except: return False
+      return True
+
+    output = safe_generate_response(prompt, gpt_param, 5, fail_safe,
+                                     __func_validate, __func_clean_up)
+
+  if debug or verbose:
+    print_run_prompts(prompt_template, persona, gpt_param,
                       prompt_input, prompt, output)
-    
+
   return output, [output, prompt, gpt_param, prompt_input, fail_safe]
 
 
-def run_gpt_prompt_daily_plan(persona, 
-                              wake_up_hour, 
-                              test_input=None, 
-                              verbose=False):
+def run_gpt_prompt_daily_plan(persona,
+                              wake_up_hour,
+                              test_input=None,
+                              verbose=False,
+                              use_structured_output=True):
   """
   Basically the long term planning that spans a day. Returns a list of actions
-  that the persona will take today. Usually comes in the following form: 
-  'wake up and complete the morning routine at 6:00 am', 
-  'eat breakfast at 7:00 am',.. 
-  Note that the actions come without a period. 
+  that the persona will take today. Usually comes in the following form:
+  'wake up and complete the morning routine at 6:00 am',
+  'eat breakfast at 7:00 am',..
+  Note that the actions come without a period.
 
-  INPUT: 
-    persona: The Persona class instance 
-  OUTPUT: 
+  INPUT:
+    persona: The Persona class instance
+    use_structured_output: If True, use structured output with Pydantic models
+  OUTPUT:
     a list of daily actions in broad strokes.
   """
   def create_prompt_input(persona, wake_up_hour, test_input=None):
@@ -110,35 +192,17 @@ def run_gpt_prompt_daily_plan(persona,
     prompt_input += [f"{str(wake_up_hour)}:00 am"]
     return prompt_input
 
-  def __func_clean_up(gpt_response, prompt=""):
-    cr = []
-    _cr = gpt_response.split(")")
-    for i in _cr: 
-      if i[-1].isdigit(): 
-        i = i[:-1].strip()
-        if i[-1] == "." or i[-1] == ",": 
-          cr += [i[:-1].strip()]
-    return cr
-
-  def __func_validate(gpt_response, prompt=""):
-    try: __func_clean_up(gpt_response, prompt="")
-    except: 
-      return False
-    return True
-
-  def get_fail_safe(): 
-    fs = ['wake up and complete the morning routine at 6:00 am', 
-          'eat breakfast at 7:00 am', 
-          'read a book from 8:00 am to 12:00 pm', 
-          'have lunch at 12:00 pm', 
-          'take a nap from 1:00 pm to 4:00 pm', 
-          'relax and watch TV from 7:00 pm to 8:00 pm', 
-          'go to bed at 11:00 pm'] 
+  def get_fail_safe():
+    fs = ['wake up and complete the morning routine at 6:00 am',
+          'eat breakfast at 7:00 am',
+          'read a book from 8:00 am to 12:00 pm',
+          'have lunch at 12:00 pm',
+          'take a nap from 1:00 pm to 4:00 pm',
+          'relax and watch TV from 7:00 pm to 8:00 pm',
+          'go to bed at 11:00 pm']
     return fs
 
-
-  
-  gpt_param = {"engine": "gpt-4.1-mini", "max_tokens": 500, 
+  gpt_param = {"engine": "gpt-4.1-mini", "max_tokens": 500,
                "temperature": 1, "top_p": 1, "stream": False,
                "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
   prompt_template = "persona/prompt_template/v2/daily_planning_v6.txt"
@@ -146,13 +210,46 @@ def run_gpt_prompt_daily_plan(persona,
   prompt = generate_prompt(prompt_input, prompt_template)
   fail_safe = get_fail_safe()
 
-  output = safe_generate_response(prompt, gpt_param, 5, fail_safe,
-                                   __func_validate, __func_clean_up)
-  output = ([f"wake up and complete the morning routine at {wake_up_hour}:00 am"]
-              + output)
+  if use_structured_output:
+    # Use structured output for better reliability
+    structured_prompt = prompt + "\n\nProvide the daily plan as a list of activities (excluding the wake up routine, which will be added automatically)."
+    fail_safe_model = DailyPlanResponse(activities=fail_safe[1:])  # Exclude wake up from failsafe
 
-  if debug or verbose: 
-    print_run_prompts(prompt_template, persona, gpt_param, 
+    result = safe_structured_output(
+      structured_prompt,
+      DailyPlanResponse,
+      gpt_param,
+      repeat=3,
+      fail_safe_response=fail_safe_model,
+      verbose=verbose
+    )
+    output = result.activities if result else fail_safe[1:]
+  else:
+    # Fallback to original implementation
+    def __func_clean_up(gpt_response, prompt=""):
+      cr = []
+      _cr = gpt_response.split(")")
+      for i in _cr:
+        if i[-1].isdigit():
+          i = i[:-1].strip()
+          if i[-1] == "." or i[-1] == ",":
+            cr += [i[:-1].strip()]
+      return cr
+
+    def __func_validate(gpt_response, prompt=""):
+      try: __func_clean_up(gpt_response, prompt="")
+      except:
+        return False
+      return True
+
+    output = safe_generate_response(prompt, gpt_param, 5, fail_safe[1:],
+                                     __func_validate, __func_clean_up)
+
+  # Always prepend wake up routine
+  output = ([f"wake up and complete the morning routine at {wake_up_hour}:00 am"] + output)
+
+  if debug or verbose:
+    print_run_prompts(prompt_template, persona, gpt_param,
                       prompt_input, prompt, output)
     
   return output, [output, prompt, gpt_param, prompt_input, fail_safe]
@@ -890,81 +987,67 @@ def run_gpt_prompt_pronunciatio(action_description, persona, verbose=False):
 
 
 
-def run_gpt_prompt_event_triple(action_description, persona, verbose=False): 
-  def create_prompt_input(action_description, persona): 
-    if "(" in action_description: 
+def run_gpt_prompt_event_triple(action_description, persona, verbose=False, use_structured_output=True):
+  def create_prompt_input(action_description, persona):
+    if "(" in action_description:
       action_description = action_description.split("(")[-1].split(")")[0]
-    prompt_input = [persona.name, 
+    prompt_input = [persona.name,
                     action_description,
                     persona.name]
     return prompt_input
-  
-  def __func_clean_up(gpt_response, prompt=""):
-    cr = gpt_response.strip()
-    cr = [i.strip() for i in cr.split(")")[0].split(",")]
-    return cr
 
-  def __func_validate(gpt_response, prompt=""): 
-    try: 
-      gpt_response = __func_clean_up(gpt_response, prompt="")
-      if len(gpt_response) != 2: 
-        return False
-    except: return False
-    return True 
-
-  def get_fail_safe(persona): 
+  def get_fail_safe(persona):
     fs = (persona.name, "is", "idle")
     return fs
 
-
-  # ChatGPT Plugin ===========================================================
-  # def __chat_func_clean_up(gpt_response, prompt=""): ############
-  #   cr = gpt_response.strip()
-  #   cr = [i.strip() for i in cr.split(")")[0].split(",")]
-  #   return cr
-
-  # def __chat_func_validate(gpt_response, prompt=""): ############
-  #   try: 
-  #     gpt_response = __func_clean_up(gpt_response, prompt="")
-  #     if len(gpt_response) != 2: 
-  #       return False
-  #   except: return False
-  #   return True 
-
-  # print ("asdhfapsh8p9hfaiafdsi;ldfj as DEBUG 5") ########
-  # gpt_param = {"engine": "gpt-4.1-mini", "max_tokens": 15, 
-  #              "temperature": 0, "top_p": 1, "stream": False,
-  #              "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
-  # prompt_template = "persona/prompt_template/v3_ChatGPT/generate_event_triple_v1.txt" ########
-  # prompt_input = create_prompt_input(action_description, persona)  ########
-  # prompt = generate_prompt(prompt_input, prompt_template)
-  # example_output = "(Jane Doe, cooking, breakfast)" ########
-  # special_instruction = "The value for the output must ONLY contain the triple. If there is an incomplete element, just say 'None' but there needs to be three elements no matter what." ########
-  # fail_safe = get_fail_safe(persona) ########
-  # output = ChatGPT_safe_generate_response(prompt, example_output, special_instruction, 3, fail_safe,
-  #                                         __chat_func_validate, __chat_func_clean_up, True)
-  # if output != False: 
-  #   return output, [output, prompt, gpt_param, prompt_input, fail_safe]
-  # ChatGPT Plugin ===========================================================
-
-
-
-
-  gpt_param = {"engine": "gpt-4.1-mini", "max_tokens": 30, 
+  gpt_param = {"engine": "gpt-4.1-mini", "max_tokens": 50,
                "temperature": 0, "top_p": 1, "stream": False,
-               "frequency_penalty": 0, "presence_penalty": 0, "stop": ["\n"]}
+               "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
   prompt_template = "persona/prompt_template/v2/generate_event_triple_v1.txt"
   prompt_input = create_prompt_input(action_description, persona)
   prompt = generate_prompt(prompt_input, prompt_template)
-  fail_safe = get_fail_safe(persona) ########
-  output = safe_generate_response(prompt, gpt_param, 5, fail_safe,
-                                   __func_validate, __func_clean_up)
-  output = (persona.name, output[0], output[1])
+  fail_safe = get_fail_safe(persona)
 
-  if debug or verbose: 
-    print_run_prompts(prompt_template, persona, gpt_param, 
+  if use_structured_output:
+    # Use structured output for better reliability
+    structured_prompt = prompt + f"\n\nProvide the event as a triple: subject ('{persona.name}'), predicate (action), and object (target of action)."
+    fail_safe_model = EventTripleResponse(subject=fail_safe[0], predicate=fail_safe[1], object_=fail_safe[2])
+
+    result = safe_structured_output(
+      structured_prompt,
+      EventTripleResponse,
+      gpt_param,
+      repeat=3,
+      fail_safe_response=fail_safe_model,
+      verbose=verbose
+    )
+    if result:
+      output = (result.subject, result.predicate, result.object_)
+    else:
+      output = fail_safe
+  else:
+    # Fallback to original implementation
+    def __func_clean_up(gpt_response, prompt=""):
+      cr = gpt_response.strip()
+      cr = [i.strip() for i in cr.split(")")[0].split(",")]
+      return cr
+
+    def __func_validate(gpt_response, prompt=""):
+      try:
+        gpt_response = __func_clean_up(gpt_response, prompt="")
+        if len(gpt_response) != 2:
+          return False
+      except: return False
+      return True
+
+    output = safe_generate_response(prompt, gpt_param, 5, fail_safe,
+                                     __func_validate, __func_clean_up)
+    output = (persona.name, output[0], output[1])
+
+  if debug or verbose:
+    print_run_prompts(prompt_template, persona, gpt_param,
                       prompt_input, prompt, output)
-  
+
   return output, [output, prompt, gpt_param, prompt_input, fail_safe]
 
 
@@ -1679,56 +1762,75 @@ def run_gpt_prompt_summarize_conversation(persona, conversation, test_input=None
 
 
 
-def run_gpt_prompt_extract_keywords(persona, description, test_input=None, verbose=False): 
-  def create_prompt_input(description, test_input=None): 
-    if "\n" in description: 
+def run_gpt_prompt_extract_keywords(persona, description, test_input=None, verbose=False, use_structured_output=True):
+  def create_prompt_input(description, test_input=None):
+    if "\n" in description:
       description = description.replace("\n", " <LINE_BREAK> ")
     prompt_input = [description]
     return prompt_input
-  
-  def __func_clean_up(gpt_response, prompt=""):
-    print ("???")
-    print (gpt_response)
-    gpt_response = gpt_response.strip().split("Emotive keywords:")
-    factual = [i.strip() for i in gpt_response[0].split(",")]
-    emotive = [i.strip() for i in gpt_response[1].split(",")]
-    all_keywords = factual + emotive
-    ret = []
-    for i in all_keywords: 
-      if i: 
-        i = i.lower()
-        if i[-1] == ".": 
-          i = i[:-1]
-        ret += [i]
-    print (ret)
-    return set(ret)
 
-  def __func_validate(gpt_response, prompt=""): 
-    try: 
-      __func_clean_up(gpt_response, prompt)
-      return True
-    except:
-      return False 
-
-  def get_fail_safe(): 
+  def get_fail_safe():
     return []
 
-  gpt_param = {"engine": "gpt-4.1-mini", "max_tokens": 50, 
+  gpt_param = {"engine": "gpt-4.1-mini", "max_tokens": 100,
                "temperature": 0, "top_p": 1, "stream": False,
                "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
   prompt_template = "persona/prompt_template/v2/get_keywords_v1.txt"
   prompt_input = create_prompt_input(description, test_input)
   prompt = generate_prompt(prompt_input, prompt_template)
-
   fail_safe = get_fail_safe()
-  output = safe_generate_response(prompt, gpt_param, 5, fail_safe,
-                                   __func_validate, __func_clean_up)
 
+  if use_structured_output:
+    # Use structured output for better reliability
+    structured_prompt = prompt + "\n\nProvide all extracted keywords as a JSON list."
+    fail_safe_model = KeywordsResponse(keywords=fail_safe)
 
-  if debug or verbose: 
-    print_run_prompts(prompt_template, persona, gpt_param, 
+    result = safe_structured_output(
+      structured_prompt,
+      KeywordsResponse,
+      gpt_param,
+      repeat=3,
+      fail_safe_response=fail_safe_model,
+      verbose=verbose
+    )
+    if result:
+      # Return as set like the original, but convert to lowercase and strip periods
+      output = set(kw.lower().rstrip('.') for kw in result.keywords if kw)
+    else:
+      output = set(fail_safe)
+  else:
+    # Fallback to original implementation
+    def __func_clean_up(gpt_response, prompt=""):
+      print("???")
+      print(gpt_response)
+      gpt_response = gpt_response.strip().split("Emotive keywords:")
+      factual = [i.strip() for i in gpt_response[0].split(",")]
+      emotive = [i.strip() for i in gpt_response[1].split(",")]
+      all_keywords = factual + emotive
+      ret = []
+      for i in all_keywords:
+        if i:
+          i = i.lower()
+          if i[-1] == ".":
+            i = i[:-1]
+          ret += [i]
+      print(ret)
+      return set(ret)
+
+    def __func_validate(gpt_response, prompt=""):
+      try:
+        __func_clean_up(gpt_response, prompt)
+        return True
+      except:
+        return False
+
+    output = safe_generate_response(prompt, gpt_param, 5, fail_safe,
+                                     __func_validate, __func_clean_up)
+
+  if debug or verbose:
+    print_run_prompts(prompt_template, persona, gpt_param,
                       prompt_input, prompt, output)
-  
+
   return output, [output, prompt, gpt_param, prompt_input, fail_safe]
 
 
@@ -1859,77 +1961,60 @@ def run_gpt_prompt_convo_to_thoughts(persona,
 
 
 
-def run_gpt_prompt_event_poignancy(persona, event_description, test_input=None, verbose=False): 
-  def create_prompt_input(persona, event_description, test_input=None): 
+def run_gpt_prompt_event_poignancy(persona, event_description, test_input=None, verbose=False, use_structured_output=True):
+  def create_prompt_input(persona, event_description, test_input=None):
     prompt_input = [persona.scratch.name,
                     persona.scratch.get_str_iss(),
                     persona.scratch.name,
                     event_description]
     return prompt_input
-  
-  def __func_clean_up(gpt_response, prompt=""):
-    gpt_response = int(gpt_response.strip())
-    return gpt_response
 
-  def __func_validate(gpt_response, prompt=""): 
-    try: 
-      __func_clean_up(gpt_response, prompt)
-      return True
-    except:
-      return False 
-
-  def get_fail_safe(): 
+  def get_fail_safe():
     return 4
 
-
-
-  # ChatGPT Plugin ===========================================================
-  def __chat_func_clean_up(gpt_response, prompt=""): ############
-    gpt_response = int(gpt_response)
-    return gpt_response
-
-  def __chat_func_validate(gpt_response, prompt=""): ############
-    try: 
-      __func_clean_up(gpt_response, prompt)
-      return True
-    except:
-      return False 
-
-  print ("asdhfapsh8p9hfaiafdsi;ldfj as DEBUG 7") ########
-  gpt_param = {"engine": "gpt-4.1-mini", "max_tokens": 15, 
+  gpt_param = {"engine": "gpt-4.1-mini", "max_tokens": 15,
                "temperature": 0, "top_p": 1, "stream": False,
                "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
-  prompt_template = "persona/prompt_template/v3_ChatGPT/poignancy_event_v1.txt" ########
-  prompt_input = create_prompt_input(persona, event_description)  ########
+  prompt_template = "persona/prompt_template/v3_ChatGPT/poignancy_event_v1.txt"
+  prompt_input = create_prompt_input(persona, event_description)
   prompt = generate_prompt(prompt_input, prompt_template)
-  example_output = "5" ########
-  special_instruction = "The output should ONLY contain ONE integer value on the scale of 1 to 10." ########
-  fail_safe = get_fail_safe() ########
-  output = ChatGPT_safe_generate_response(prompt, example_output, special_instruction, 3, fail_safe,
-                                          __chat_func_validate, __chat_func_clean_up, True)
-  if output != False: 
-    return output, [output, prompt, gpt_param, prompt_input, fail_safe]
-  # ChatGPT Plugin ===========================================================
+  fail_safe = get_fail_safe()
 
+  if use_structured_output:
+    # Use structured output for better reliability
+    structured_prompt = prompt + "\n\nProvide a single integer rating from 1 to 10."
+    fail_safe_model = PoignancyResponse(rating=fail_safe)
 
+    result = safe_structured_output(
+      structured_prompt,
+      PoignancyResponse,
+      gpt_param,
+      repeat=3,
+      fail_safe_response=fail_safe_model,
+      verbose=verbose
+    )
+    output = result.rating if result else fail_safe
+  else:
+    # Fallback to original implementation
+    def __func_clean_up(gpt_response, prompt=""):
+      gpt_response = int(gpt_response.strip())
+      return gpt_response
 
+    def __func_validate(gpt_response, prompt=""):
+      try:
+        __func_clean_up(gpt_response, prompt)
+        return True
+      except:
+        return False
 
-  # gpt_param = {"engine": "gpt-4.1-mini", "max_tokens": 3, 
-  #              "temperature": 0, "top_p": 1, "stream": False,
-  #              "frequency_penalty": 0, "presence_penalty": 0, "stop": None}
-  # prompt_template = "persona/prompt_template/v2/poignancy_event_v1.txt"
-  # prompt_input = create_prompt_input(persona, event_description)
-  # prompt = generate_prompt(prompt_input, prompt_template)
+    output = safe_generate_response(prompt, gpt_param, 5, fail_safe,
+                                     __func_validate, __func_clean_up)
 
-  # fail_safe = get_fail_safe()
-  # output = safe_generate_response(prompt, gpt_param, 5, fail_safe,
-  #                                  __func_validate, __func_clean_up)
+  if debug or verbose:
+    print_run_prompts(prompt_template, persona, gpt_param,
+                      prompt_input, prompt, output)
 
-  # if debug or verbose: 
-  #   print_run_prompts(prompt_template, persona, gpt_param, 
-  #                     prompt_input, prompt, output)
-  
-  # return output, [output, prompt, gpt_param, prompt_input, fail_safe]
+  return output, [output, prompt, gpt_param, prompt_input, fail_safe]
 
 
 def run_gpt_prompt_thought_poignancy(persona, event_description, test_input=None, verbose=False): 
